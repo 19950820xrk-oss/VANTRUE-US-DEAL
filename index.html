@@ -1,613 +1,11 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><base href="https://2011059830-atari-embeds.googleusercontent.com/embeds/ce54a24f4a92db1444480df30308e955/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.zh_CN.S7pk3iFpq_A.O%2Fd%3D1%2Frs%3DAHpOoo-bso5fS8q2mePGwWes5JUaFMhiyQ%2Fm%3D__features__" target="_blank">
-      <script>
-        (function() {
-          if (window.__atariInitRender) {
-            window.__atariInitRender(false);
-            return;
-          }
-          var isLiquid = false;
-          var guardsInstalled = false;
-          var LOCAL_DOWNLOAD_URL_RE = /^(?:blob|data):/i;
-          var PROTOCOL_RELATIVE_RE = /^[\/\\]{2}/;
-          var FORBIDDEN_TAG_RE = /^(?:iframe|frame|object|embed)$/i;
-          var XLINK_NS = 'http://www.w3.org/1999/xlink';
-          var origPreventDefault = Event.prototype.preventDefault;
-          var origStopPropagation = Event.prototype.stopPropagation;
-          var origStopImmediatePropagation =
-              Event.prototype.stopImmediatePropagation;
-          var origAddEventListener = EventTarget.prototype.addEventListener;
-          var origRemoveEventListener =
-              EventTarget.prototype.removeEventListener;
-          var origWindowStop = window.stop ? window.stop.bind(window) : null;
-          var origElementRemove = Element.prototype.remove;
-          var origGetAttribute = Element.prototype.getAttribute;
-          var origGetAttributeNS = Element.prototype.getAttributeNS;
-          var origHasAttribute = Element.prototype.hasAttribute;
-          var origHasAttributeNS = Element.prototype.hasAttributeNS;
-          var origSetAttribute = Element.prototype.setAttribute;
-          var origSetAttributeNS = Element.prototype.setAttributeNS;
-          var origSetAttributeNode = Element.prototype.setAttributeNode;
-          var origSetAttributeNodeNS = Element.prototype.setAttributeNodeNS;
-          var origRemoveAttribute = Element.prototype.removeAttribute;
-          var origRemoveAttributeNS = Element.prototype.removeAttributeNS;
-          var origComposedPath = Event.prototype.composedPath;
-          var origCreateElement = Document.prototype.createElement;
-          var origCreateElementNS = Document.prototype.createElementNS;
-          var validatingEvents =
-              typeof WeakSet !== 'undefined' ? new WeakSet() : null;
-          var activeDeferredListeners = null;
-          var inProgrammaticClick = 0;
-
-          function isLinkElement(el) {
-            var tag = el && el.tagName && el.tagName.toLowerCase();
-            return tag === 'a' || tag === 'area';
-          }
-
-          function hasLinkHref(link) {
-            return origHasAttribute.call(link, 'href') ||
-                origHasAttributeNS.call(link, XLINK_NS, 'href');
-          }
-
-          // Returns the href of an HTML or SVG link, which may only have the
-          // legacy xlink:href attribute.
-          function getLinkHref(link) {
-            return origGetAttribute.call(link, 'href') ||
-                origGetAttributeNS.call(link, XLINK_NS, 'href');
-          }
-
-          function removeLinkHref(link) {
-            origRemoveAttribute.call(link, 'href');
-            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
-          }
-
-          // Returns whether the link downloads a file that the app created,
-          // which doesn't send data to other sites.
-          function isLocalDownloadLink(link, href) {
-            return origHasAttribute.call(link, 'download') &&
-                LOCAL_DOWNLOAD_URL_RE.test(href);
-          }
-
-          function isRefreshValue(val) {
-            return String(val || '').trim().toLowerCase() === 'refresh';
-          }
-
-          function purgeMetaRefresh(root) {
-            if (!root || !root.querySelectorAll) return;
-            var metas = root.querySelectorAll('meta[http-equiv]');
-            for (var i = 0; i < metas.length; i++) {
-              if (isRefreshValue(
-                  origGetAttribute.call(metas[i], 'http-equiv'))) {
-                origElementRemove.call(metas[i]);
-              }
-            }
-            var frames = root.querySelectorAll('iframe, frame, object, embed');
-            for (var j = 0; j < frames.length; j++) {
-              origElementRemove.call(frames[j]);
-            }
-          }
-
-          function getParentOrHost(node) {
-            if (!node) return null;
-            if (node.parentElement) return node.parentElement;
-            var parent = node.parentNode;
-            return parent && parent.host ? parent.host : null;
-          }
-
-          function findLinkFromNode(startNode, requireHref) {
-            var el = startNode;
-            while (el && el !== document) {
-              if (isLinkElement(el) && (!requireHref || hasLinkHref(el))) {
-                return el;
-              }
-              el = getParentOrHost(el);
-            }
-            return null;
-          }
-
-          function findLinkFromEvent(e) {
-            if (origComposedPath) {
-              try {
-                var path = origComposedPath.call(e);
-                for (var i = 0; i < path.length; i++) {
-                  var node = path[i];
-                  if (isLinkElement(node) && hasLinkHref(node)) {
-                    return node;
-                  }
-                }
-              } catch (err) {}
-            }
-            return findLinkFromNode(e.target, true);
-          }
-
-          // Keeps the app from opening popups, navigating its frame, and
-          // adding meta refresh tags. document.open() keeps the window, its
-          // prototypes, and the document, so these are installed once per
-          // frame rather than on every render.
-          function installNavigationGuards() {
-            try {
-              Object.defineProperty(window, 'open', {
-                value: function() {
-                  return null;
-                },
-                writable: false,
-                configurable: false
-              });
-            } catch (err) {
-              window.open = function() {
-                return null;
-              };
-            }
-            if (window.navigation && window.navigation.addEventListener) {
-              origAddEventListener.call(
-                  window.navigation, 'navigate', function(e) {
-                    if (!e.cancelable || e.destination.sameDocument) return;
-                    if (e.downloadRequest !== null &&
-                        LOCAL_DOWNLOAD_URL_RE.test(e.destination.url)) {
-                      return;
-                    }
-                    origPreventDefault.call(e);
-                  }, true);
-            }
-            var iframeWinDesc = typeof HTMLIFrameElement !== 'undefined' &&
-                Object.getOwnPropertyDescriptor(
-                    HTMLIFrameElement.prototype, 'contentWindow');
-            if (iframeWinDesc && iframeWinDesc.get) {
-              Object.defineProperty(
-                  HTMLIFrameElement.prototype, 'contentWindow', {
-                    get: function() {
-                      return null;
-                    },
-                    configurable: false,
-                    enumerable: true
-                  });
-            }
-            var iframeDocDesc = typeof HTMLIFrameElement !== 'undefined' &&
-                Object.getOwnPropertyDescriptor(
-                    HTMLIFrameElement.prototype, 'contentDocument');
-            if (iframeDocDesc && iframeDocDesc.get) {
-              Object.defineProperty(
-                  HTMLIFrameElement.prototype, 'contentDocument', {
-                    get: function() {
-                      return null;
-                    },
-                    configurable: false,
-                    enumerable: true
-                  });
-            }
-            Document.prototype.createElement = function(tagName, options) {
-              if (FORBIDDEN_TAG_RE.test(String(tagName || ''))) {
-                return origCreateElement.call(this, 'div', options);
-              }
-              return origCreateElement.apply(this, arguments);
-            };
-            if (origCreateElementNS) {
-              Document.prototype.createElementNS = function(ns, qName, opts) {
-                var local = String(qName || '').split(':').pop();
-                if (FORBIDDEN_TAG_RE.test(local)) {
-                  return origCreateElement.call(this, 'div');
-                }
-                return origCreateElementNS.apply(this, arguments);
-              };
-            }
-            var origClick = HTMLElement.prototype.click;
-            HTMLElement.prototype.click = function() {
-              var link = findLinkFromNode(this, true);
-              if (link) {
-                var clickHref = (getLinkHref(link) || '').trim();
-                if (!clickHref.startsWith('#') &&
-                    !isLocalDownloadLink(link, clickHref)) {
-                  return;
-                }
-              }
-              inProgrammaticClick++;
-              try {
-                return origClick.apply(this, arguments);
-              } finally {
-                inProgrammaticClick--;
-              }
-            };
-            function isMetaRefreshAttr(el, name, value) {
-              return el && el.tagName &&
-                  el.tagName.toLowerCase() === 'meta' &&
-                  String(name || '').trim().toLowerCase() === 'http-equiv' &&
-                  isRefreshValue(value);
-            }
-            function validateIfActiveLink(el) {
-              if (!activeDeferredListeners || !isLinkElement(el) ||
-                  !hasLinkHref(el)) {
-                return;
-              }
-              var curHref = (getLinkHref(el) || '').trim();
-              if (!curHref.startsWith('#')) {
-                handleLiquidExternalLink(
-                    activeDeferredListeners.event, el, curHref,
-                    activeDeferredListeners.programmatic);
-              }
-            }
-            Element.prototype.setAttribute = function(name, value) {
-              if (isMetaRefreshAttr(this, name, value)) {
-                origElementRemove.call(this);
-                return;
-              }
-              var res = origSetAttribute.apply(this, arguments);
-              if (String(name || '').toLowerCase() === 'href') {
-                validateIfActiveLink(this);
-              }
-              return res;
-            };
-            if (origSetAttributeNS) {
-              Element.prototype.setAttributeNS = function(ns, name, value) {
-                var local = String(name || '');
-                if (local.includes(':')) local = local.split(':').pop();
-                if (isMetaRefreshAttr(this, local, value)) {
-                  origElementRemove.call(this);
-                  return;
-                }
-                var res = origSetAttributeNS.apply(this, arguments);
-                if (local.toLowerCase() === 'href') {
-                  validateIfActiveLink(this);
-                }
-                return res;
-              };
-            }
-            if (origSetAttributeNode) {
-              Element.prototype.setAttributeNode = function(attr) {
-                if (attr && isMetaRefreshAttr(this, attr.name, attr.value)) {
-                  origElementRemove.call(this);
-                  return null;
-                }
-                var res = origSetAttributeNode.apply(this, arguments);
-                if (attr && String(attr.name || '').toLowerCase() === 'href') {
-                  validateIfActiveLink(this);
-                }
-                return res;
-              };
-            }
-            if (origSetAttributeNodeNS) {
-              Element.prototype.setAttributeNodeNS = function(attr) {
-                var name = attr && (attr.localName || attr.name);
-                if (attr && isMetaRefreshAttr(this, name, attr.value)) {
-                  origElementRemove.call(this);
-                  return null;
-                }
-                var res = origSetAttributeNodeNS.apply(this, arguments);
-                if (String(name || '').toLowerCase() === 'href') {
-                  validateIfActiveLink(this);
-                }
-                return res;
-              };
-            }
-            function wrapHrefSetter(ctor) {
-              if (!ctor || !ctor.prototype) return;
-              var hrefDesc = Object.getOwnPropertyDescriptor(
-                  ctor.prototype, 'href');
-              if (hrefDesc && hrefDesc.set) {
-                Object.defineProperty(ctor.prototype, 'href', {
-                  get: hrefDesc.get,
-                  set: function(value) {
-                    hrefDesc.set.call(this, value);
-                    validateIfActiveLink(this);
-                  },
-                  configurable: true,
-                  enumerable: true
-                });
-              }
-            }
-            if (typeof HTMLAnchorElement !== 'undefined') {
-              wrapHrefSetter(HTMLAnchorElement);
-            }
-            if (typeof HTMLAreaElement !== 'undefined') {
-              wrapHrefSetter(HTMLAreaElement);
-            }
-            if (typeof HTMLMetaElement !== 'undefined') {
-              var desc = Object.getOwnPropertyDescriptor(
-                  HTMLMetaElement.prototype, 'httpEquiv');
-              if (desc && desc.set) {
-                Object.defineProperty(HTMLMetaElement.prototype, 'httpEquiv', {
-                  get: desc.get,
-                  set: function(value) {
-                    if (isRefreshValue(value)) {
-                      origElementRemove.call(this);
-                      return;
-                    }
-                    desc.set.call(this, value);
-                  },
-                  configurable: true,
-                  enumerable: true
-                });
-              }
-            }
-            Event.prototype.stopPropagation = function() {
-              if (validatingEvents && validatingEvents.has(this)) {
-                return;
-              }
-              return origStopPropagation.apply(this, arguments);
-            };
-            Event.prototype.stopImmediatePropagation = function() {
-              if (validatingEvents && validatingEvents.has(this)) {
-                return;
-              }
-              return origStopImmediatePropagation.apply(this, arguments);
-            };
-            var cancelBubbleDesc = Object.getOwnPropertyDescriptor(
-                Event.prototype, 'cancelBubble');
-            if (cancelBubbleDesc && cancelBubbleDesc.set) {
-              Object.defineProperty(Event.prototype, 'cancelBubble', {
-                get: cancelBubbleDesc.get,
-                set: function(val) {
-                  if (val && validatingEvents && validatingEvents.has(this)) {
-                    return;
-                  }
-                  cancelBubbleDesc.set.call(this, val);
-                },
-                configurable: true,
-                enumerable: true
-              });
-            }
-            function wrapAddEventListener(origFn) {
-              return function(type, listener, options) {
-                var res = origFn.apply(this, arguments);
-                if (activeDeferredListeners &&
-                    type === activeDeferredListeners.type) {
-                  origRemoveEventListener.call(
-                      window, activeDeferredListeners.type,
-                      activeDeferredListeners.fn, false);
-                  origAddEventListener.call(
-                      window, activeDeferredListeners.type,
-                      activeDeferredListeners.fn, false);
-                }
-                return res;
-              };
-            }
-            var origWinAdd = window.addEventListener || origAddEventListener;
-            EventTarget.prototype.addEventListener =
-                wrapAddEventListener(origAddEventListener);
-            if (typeof Window !== 'undefined' && Window.prototype) {
-              try {
-                Window.prototype.addEventListener =
-                    wrapAddEventListener(origWinAdd);
-              } catch (err) {}
-            }
-            try {
-              window.addEventListener = wrapAddEventListener(origWinAdd);
-            } catch (err) {}
-            function observeMutations(target) {
-              if (!target || typeof MutationObserver === 'undefined') return;
-              new MutationObserver(function(mutations) {
-                if (activeDeferredListeners) {
-                  for (var i = 0; i < mutations.length; i++) {
-                    var m = mutations[i];
-                    if (m.type === 'attributes' &&
-                        isLinkElement(m.target) &&
-                        hasLinkHref(m.target)) {
-                      var mHref = (getLinkHref(m.target) || '').trim();
-                      if (!mHref.startsWith('#')) {
-                        handleLiquidExternalLink(
-                            activeDeferredListeners.event, m.target, mHref,
-                            activeDeferredListeners.programmatic);
-                      }
-                    }
-                  }
-                }
-                purgeMetaRefresh(target);
-              }).observe(target, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ['http-equiv', 'href']
-              });
-            }
-            observeMutations(document);
-            if (Element.prototype.attachShadow) {
-              var origAttachShadow = Element.prototype.attachShadow;
-              Element.prototype.attachShadow = function() {
-                var sr = origAttachShadow.apply(this, arguments);
-                observeMutations(sr);
-                return sr;
-              };
-            }
-          }
-
-          // Returns the URL of an absolute or protocol-relative href, or null.
-          function parseAbsoluteUrl(href) {
-            var candidate =
-                PROTOCOL_RELATIVE_RE.test(href) ? 'https:' + href : href;
-            try {
-              return new URL(candidate);
-            } catch (err) {
-              return null;
-            }
-          }
-
-          // Opens the link in a new tab through the Google redirector, which
-          // warns users before they leave for another site.
-          function routeThroughRedirector(link, url) {
-            var redirectUrl = url.href;
-            if (url.origin !== 'https://www.google.com' ||
-                url.pathname !== '/url' ||
-                !url.searchParams.has('q')) {
-              redirectUrl = 'https://www.google.com/url?q=' +
-                  encodeURIComponent(url.href);
-            }
-            origSetAttribute.call(link, 'href', redirectUrl);
-            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
-            origSetAttribute.call(link, 'target', '_blank');
-            origSetAttribute.call(link, 'rel', 'noopener noreferrer');
-          }
-
-          // Lets Liquid App links open web pages only through the redirector,
-          // and blocks links with other protocols, such as javascript:.
-          // Context menu events rewrite or remove the link attribute so that
-          // "Open link in new tab" also goes through the redirector or is
-          // disabled.
-          function handleLiquidExternalLink(e, link, href, programmatic) {
-            if (isLocalDownloadLink(link, href)) return;
-            if (programmatic || inProgrammaticClick > 0) {
-              removeLinkHref(link);
-              origPreventDefault.call(e);
-              origStopPropagation.call(e);
-              return;
-            }
-            var url = parseAbsoluteUrl(href);
-            var protocol = url ? url.protocol : '';
-            if (protocol === 'http:' || protocol === 'https:') {
-              routeThroughRedirector(link, url);
-            } else if (protocol !== 'mailto:' && protocol !== 'tel:') {
-              if (e.type === 'contextmenu') {
-                removeLinkHref(link);
-              } else {
-                origPreventDefault.call(e);
-                origStopPropagation.call(e);
-              }
-            }
-          }
-
-          function validateLiquidLinkAfterBubble(e, anchor, programmatic) {
-            if (validatingEvents) {
-              validatingEvents.add(e);
-            }
-            var state = {
-              type: e.type,
-              fn: onBubble,
-              event: e,
-              programmatic: programmatic
-            };
-            activeDeferredListeners = state;
-            function checkTarget(ev) {
-              var targetLink = anchor || findLinkFromEvent(ev);
-              if (!targetLink || !hasLinkHref(targetLink)) return;
-              var latestHref = (getLinkHref(targetLink) || '').trim();
-              if (!latestHref.startsWith('#')) {
-                handleLiquidExternalLink(
-                    ev, targetLink, latestHref, programmatic);
-              }
-            }
-            Promise.resolve().then(function() {
-              checkTarget(e);
-              if (activeDeferredListeners === state) {
-                activeDeferredListeners = null;
-              }
-            });
-            function onBubble(ev) {
-              origRemoveEventListener.call(window, ev.type, onBubble, false);
-              checkTarget(ev);
-            }
-            origAddEventListener.call(window, e.type, onBubble, false);
-          }
-
-          function handleLinkClick(e) {
-            var programmatic = inProgrammaticClick > 0;
-            // Find the nearest ancestor link (handles nested icons, spans,
-            // svgs, and shadow DOM).
-            var anchor = findLinkFromEvent(e);
-            if (!anchor) {
-              if (isLiquid) {
-                validateLiquidLinkAfterBubble(e, null, programmatic);
-              }
-              return;
-            }
-
-            if (isLiquid) {
-              validateLiquidLinkAfterBubble(e, anchor, programmatic);
-            }
-            var href = (getLinkHref(anchor) || '').trim();
-            if (!href.startsWith('#')) {
-              if (isLiquid) {
-                handleLiquidExternalLink(e, anchor, href, programmatic);
-              }
-              return;
-            }
-            if (e.type === 'contextmenu') return;
-
-            // Prevent default <base target="_blank"> navigation to a new blank tab.
-            origPreventDefault.call(e);
-            if (!isLiquid) {
-              origStopPropagation.call(e);
-            }
-
-            // Handle empty anchor or top anchor.
-            if (href === '#' || href === '#top') {
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              return;
-            }
-
-            // Resolve target element by id, falling back to legacy name attribute.
-            var targetId = href.slice(1);
-            try {
-              targetId = decodeURIComponent(targetId);
-            } catch (err) {}
-
-            var targetEl = document.getElementById(targetId);
-            if (!targetEl) {
-              try {
-                var escaped = window.CSS && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, '\\$&');
-                targetEl = document.querySelector('[name="' + escaped + '"]');
-              } catch (err) {}
-            }
-
-            // Smoothly scroll to the target within the embed and update URL hash history.
-            if (targetEl) {
-              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              if (window.history && window.history.pushState) {
-                window.history.pushState(null, '', href);
-              }
-            }
-          }
-
-          function initRender(nextIsLiquid) {
-            isLiquid = isLiquid || !!nextIsLiquid;
-            if (isLiquid) {
-              if (!guardsInstalled) {
-                guardsInstalled = true;
-                installNavigationGuards();
-              } else {
-                try {
-                  window.addEventListener =
-                      EventTarget.prototype.addEventListener;
-                } catch (err) {}
-              }
-              // document.open() removes the window's listeners, so this is
-              // added on every render.
-              origAddEventListener.call(window, 'beforeunload', function(e) {
-                origPreventDefault.call(e);
-                if (origWindowStop) {
-                  origWindowStop();
-                }
-              }, true);
-              purgeMetaRefresh(document);
-            }
-            // Listen during capturing phase to preempt <base target="_blank">.
-            origAddEventListener.call(
-                document, 'click', handleLinkClick, true);
-            if (isLiquid) {
-              origAddEventListener.call(
-                  document, 'auxclick', handleLinkClick, true);
-              origAddEventListener.call(
-                  document, 'contextmenu', handleLinkClick, true);
-            }
-          }
-
-          try {
-            Object.defineProperty(window, '__atariInitRender', {
-              value: initRender,
-              writable: false,
-              configurable: false
-            });
-          } catch (err) {
-            window.__atariInitRender = initRender;
-          }
-          initRender(false);
-        })();
-      </script>
-    
-
-
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ASIN 促销合规分析器（90天窗口 · 云端自动保存）</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     .day-cell { user-select: none; -webkit-user-select: none; touch-action: pan-y; transition: transform 0.08s ease; }
@@ -620,7 +18,7 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
-<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.sticky{position:sticky}.inset-0{inset:0px}.top-0{top:0px}.z-30{z-index:30}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.mb-2{margin-bottom:0.5rem}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-11{height:2.75rem}.min-h-screen{min-height:100vh}.w-full{width:100%}.max-w-7xl{max-width:80rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.scale-\[1\.02\]{--tw-scale-x:1.02;--tw-scale-y:1.02;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.list-inside{list-style-position:inside}.list-decimal{list-style-type:decimal}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-7{grid-template-columns:repeat(7, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-1{gap:0.25rem}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.overflow-x-auto{overflow-x:auto}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-emerald-300{--tw-border-opacity:1;border-color:rgb(110 231 183 / var(--tw-border-opacity, 1))}.border-slate-100{--tw-border-opacity:1;border-color:rgb(241 245 249 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-blue-200{--tw-border-opacity:1;border-color:rgb(191 219 254 / var(--tw-border-opacity, 1))}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.bg-amber-200{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-blue-50{--tw-bg-opacity:1;background-color:rgb(239 246 255 / var(--tw-bg-opacity, 1))}.bg-blue-600{--tw-bg-opacity:1;background-color:rgb(37 99 235 / var(--tw-bg-opacity, 1))}.bg-emerald-200{--tw-bg-opacity:1;background-color:rgb(167 243 208 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-600{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.bg-indigo-50{--tw-bg-opacity:1;background-color:rgb(238 242 255 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-slate-900{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.bg-slate-900\/40{background-color:rgb(15 23 42 / 0.4)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/95{background-color:rgb(255 255 255 / 0.95)}.bg-rose-200{--tw-bg-opacity:1;background-color:rgb(254 205 211 / var(--tw-bg-opacity, 1))}.bg-rose-50{--tw-bg-opacity:1;background-color:rgb(255 241 242 / var(--tw-bg-opacity, 1))}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-4{padding-top:1rem;padding-bottom:1rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.pb-1{padding-bottom:0.25rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.text-center{text-align:center}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[10px\]{font-size:10px}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-none{line-height:1}.leading-relaxed{line-height:1.625}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-blue-700{--tw-text-opacity:1;color:rgb(29 78 216 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-emerald-950{--tw-text-opacity:1;color:rgb(2 44 34 / var(--tw-text-opacity, 1))}.text-indigo-700{--tw-text-opacity:1;color:rgb(67 56 202 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-rose-500{--tw-text-opacity:1;color:rgb(244 63 94 / var(--tw-text-opacity, 1))}.text-rose-900{--tw-text-opacity:1;color:rgb(136 19 55 / var(--tw-text-opacity, 1))}.text-rose-700{--tw-text-opacity:1;color:rgb(190 18 60 / var(--tw-text-opacity, 1))}.opacity-80{opacity:0.8}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.ring-2{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.ring-blue-400{--tw-ring-opacity:1;--tw-ring-color:rgb(96 165 250 / var(--tw-ring-opacity, 1))}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.hover\:bg-blue-700:hover{--tw-bg-opacity:1;background-color:rgb(29 78 216 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-700:hover{--tw-bg-opacity:1;background-color:rgb(4 120 87 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-100:hover{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-200:hover{--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-50:hover{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-800:hover{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-900:hover{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-50:hover{--tw-bg-opacity:1;background-color:rgb(255 241 242 / var(--tw-bg-opacity, 1))}.hover\:text-slate-600:hover{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.hover\:opacity-90:hover{opacity:0.9}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-blue-500:focus{--tw-ring-opacity:1;--tw-ring-color:rgb(59 130 246 / var(--tw-ring-opacity, 1))}@media (min-width: 640px){.sm\:grid-cols-5{grid-template-columns:repeat(5, minmax(0, 1fr))}.sm\:p-4{padding:1rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:grid-cols-10{grid-template-columns:repeat(10, minmax(0, 1fr))}}@media (min-width: 1280px){.xl\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}}</style></head>
+</head>
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
 
   <!-- 顶部置顶统计栏 -->
@@ -630,8 +28,8 @@
         <div class="flex flex-wrap items-center gap-2">
           <h1 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight">ASIN 促销合规分析器</h1>
           <span class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">标准：促销&lt;45天 · 原价≥9天</span>
-          <span id="windowRangeBadge" class="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">窗口：2026-09-23 ~ 2026-12-21</span>
-          <span id="autoSaveBadge" class="rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">未连接云端，未持久化</span>
+          <span id="windowRangeBadge" class="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">窗口：未计算</span>
+          <span id="autoSaveBadge" class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">云端：连接中...</span>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
           <button onclick="saveAllChanges()" class="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm transition">保存</button>
@@ -639,7 +37,7 @@
           <button onclick="exportJSON()" class="rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-2.5 py-1.5 text-xs font-medium transition">导出 JSON</button>
           <label class="rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-2.5 py-1.5 text-xs font-medium transition cursor-pointer">
             导入 JSON
-            <input type="file" accept=".json" class="hidden" onchange="importJSON(event)">
+            <input type="file" accept=".json" class="hidden" onchange="importJSON(event)" />
           </label>
         </div>
       </div>
@@ -649,7 +47,7 @@
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <label class="flex items-center gap-1.5 font-medium text-slate-600">
             统计截止日:
-            <input id="cutoffInput" type="date" onchange="onCutoffChange(this.value)" class="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <input id="cutoffInput" type="date" onchange="onCutoffChange(this.value)" class="rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" />
           </label>
           <button onclick="setCutoffToday()" class="rounded-lg bg-slate-100 hover:bg-slate-200 px-2 py-1 text-xs font-medium text-slate-700">今天</button>
         </div>
@@ -658,16 +56,16 @@
           <div class="flex items-center gap-2.5 rounded-xl bg-emerald-50 border-2 border-emerald-300 px-4 py-2 shadow-sm">
             <span class="text-sm font-semibold text-emerald-900">原价 (ORIG):</span>
             <span id="statOrig" class="text-xl sm:text-2xl font-extrabold text-emerald-950 leading-none">0</span>
-            <span id="badgeOrig" class="rounded px-1.5 py-0.5 text-[10px] font-bold bg-rose-200 text-rose-900">未达标</span>
+            <span id="badgeOrig" class="rounded-md px-2 py-1 text-xs font-extrabold bg-emerald-200 text-emerald-900">-</span>
           </div>
           <div class="flex items-center gap-2.5 rounded-xl bg-amber-50 border-2 border-amber-300 px-4 py-2 shadow-sm">
             <span class="text-sm font-semibold text-amber-900">促销天:</span>
             <span id="statPromo" class="text-xl sm:text-2xl font-extrabold text-amber-950 leading-none">0</span>
-            <span id="badgePromo" class="rounded px-1.5 py-0.5 text-[10px] font-bold bg-emerald-200 text-emerald-900">合格</span>
+            <span id="badgePromo" class="rounded-md px-2 py-1 text-xs font-extrabold bg-amber-200 text-amber-900">-</span>
           </div>
           <div class="flex items-center gap-2 rounded-xl bg-slate-100 border border-slate-300 px-3.5 py-2">
             <span class="text-xs font-semibold text-slate-600">未标记:</span>
-            <span id="statUnmarked" class="text-base sm:text-lg font-bold text-slate-800 leading-none">90</span>
+            <span id="statUnmarked" class="text-base sm:text-lg font-bold text-slate-800 leading-none">0</span>
           </div>
         </div>
       </div>
@@ -681,20 +79,20 @@
         <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">产品 / ASIN 切换</span>
         <button onclick="openAddProductModal()" class="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 text-xs font-semibold transition">+ 新增产品</button>
       </div>
-      <div id="productTabs" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"><button class="shrink-0 rounded-xl bg-blue-600 text-white px-3 py-1.5 text-xs font-semibold shadow-sm">默认 ASIN-1</button></div>
+      <div id="productTabs" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1"></div>
     </section>
 
     <!-- 涂色控制与调色板 -->
     <section class="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-2">
-          <button id="editLockBtn" onclick="toggleEditMode()" class="rounded-xl px-3 py-1.5 text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-700 transition">涂色模式：已解锁</button>
-          <button id="quickDragBtn" onclick="toggleQuickDragPaint()" class="rounded-xl px-3 py-1.5 text-xs font-semibold border border-blue-200 bg-blue-50 text-blue-700 transition">一键拖拽涂色：开启</button>
+          <button id="editLockBtn" onclick="toggleEditMode()" class="rounded-xl px-3 py-1.5 text-xs font-semibold border transition"></button>
+          <button id="quickDragBtn" onclick="toggleQuickDragPaint()" class="rounded-xl px-3 py-1.5 text-xs font-semibold border transition"></button>
         </div>
         <span class="text-[11px] text-slate-500">提示：默认画笔为「无变动」不改日期；切换色块后可直接拖拽或长按 0.25s 连续涂色。</span>
       </div>
 
-      <div id="paletteGrid" class="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2"><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition ring-2 ring-blue-400 scale-[1.02]" style="background-color: rgb(241, 245, 249); color: rgb(71, 85, 105); border-color: rgb(37, 99, 235);"><span>无变动</span><span class="text-[10px] opacity-80 font-semibold">KEEP</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(220, 252, 231); color: rgb(22, 101, 52); border-color: rgb(134, 239, 172);"><span>原价</span><span class="text-[10px] opacity-80 font-semibold">ORIG</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(255, 237, 213); color: rgb(154, 52, 18); border-color: rgb(253, 186, 116);"><span>Best Deal</span><span class="text-[10px] opacity-80 font-semibold">BD</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(254, 243, 199); color: rgb(146, 64, 14); border-color: rgb(252, 211, 77);"><span>Lightning</span><span class="text-[10px] opacity-80 font-semibold">LD</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(219, 234, 254); color: rgb(30, 64, 175); border-color: rgb(147, 197, 253);"><span>PED</span><span class="text-[10px] opacity-80 font-semibold">PED</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(243, 232, 255); color: rgb(107, 33, 168); border-color: rgb(216, 180, 254);"><span>Coupon</span><span class="text-[10px] opacity-80 font-semibold">CPN</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(254, 226, 226); color: rgb(153, 27, 27); border-color: rgb(252, 165, 165);"><span>DOTD</span><span class="text-[10px] opacity-80 font-semibold">DOTD</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(204, 251, 241); color: rgb(17, 94, 89); border-color: rgb(94, 234, 212);"><span>降价</span><span class="text-[10px] opacity-80 font-semibold">Drop</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(251, 207, 232); color: rgb(157, 23, 77); border-color: rgb(249, 168, 212);"><span>Code</span><span class="text-[10px] opacity-80 font-semibold">Code</span></button><button class="flex flex-col items-center justify-center rounded-xl border-2 px-2 py-2 text-xs font-bold transition hover:opacity-90" style="background-color: rgb(255, 255, 255); color: rgb(100, 116, 139); border-color: rgb(203, 213, 225);"><span>清除</span><span class="text-[10px] opacity-80 font-semibold">CLR</span></button></div>
+      <div id="paletteGrid" class="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2"></div>
     </section>
 
     <!-- 月份管理与恢复已删除月份 -->
@@ -707,14 +105,14 @@
     </section>
 
     <!-- 日历网格 -->
-    <section id="calendarContainer" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"><div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-col gap-2"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-slate-800">2026年 10月</h3><div class="flex items-center gap-1"><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100">清零</button><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-rose-500 hover:bg-rose-50">删除</button></div></div><div class="grid grid-cols-7 gap-1"><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">日</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">一</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">二</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">三</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">四</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">五</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">六</div><div></div><div></div><div></div><div></div><button data-date="2026-10-01" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">1</span></button><button data-date="2026-10-02" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">2</span></button><button data-date="2026-10-03" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">3</span></button><button data-date="2026-10-04" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">4</span></button><button data-date="2026-10-05" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">5</span></button><button data-date="2026-10-06" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">6</span></button><button data-date="2026-10-07" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">7</span></button><button data-date="2026-10-08" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">8</span></button><button data-date="2026-10-09" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">9</span></button><button data-date="2026-10-10" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">10</span></button><button data-date="2026-10-11" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">11</span></button><button data-date="2026-10-12" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">12</span></button><button data-date="2026-10-13" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">13</span></button><button data-date="2026-10-14" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">14</span></button><button data-date="2026-10-15" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">15</span></button><button data-date="2026-10-16" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">16</span></button><button data-date="2026-10-17" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">17</span></button><button data-date="2026-10-18" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">18</span></button><button data-date="2026-10-19" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">19</span></button><button data-date="2026-10-20" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">20</span></button><button data-date="2026-10-21" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">21</span></button><button data-date="2026-10-22" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">22</span></button><button data-date="2026-10-23" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">23</span></button><button data-date="2026-10-24" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">24</span></button><button data-date="2026-10-25" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">25</span></button><button data-date="2026-10-26" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">26</span></button><button data-date="2026-10-27" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">27</span></button><button data-date="2026-10-28" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">28</span></button><button data-date="2026-10-29" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">29</span></button><button data-date="2026-10-30" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">30</span></button><button data-date="2026-10-31" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">31</span></button></div></div><div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-col gap-2"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-slate-800">2026年 11月</h3><div class="flex items-center gap-1"><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100">清零</button><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-rose-500 hover:bg-rose-50">删除</button></div></div><div class="grid grid-cols-7 gap-1"><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">日</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">一</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">二</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">三</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">四</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">五</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">六</div><button data-date="2026-11-01" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">1</span></button><button data-date="2026-11-02" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">2</span></button><button data-date="2026-11-03" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">3</span></button><button data-date="2026-11-04" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">4</span></button><button data-date="2026-11-05" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">5</span></button><button data-date="2026-11-06" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">6</span></button><button data-date="2026-11-07" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">7</span></button><button data-date="2026-11-08" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">8</span></button><button data-date="2026-11-09" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">9</span></button><button data-date="2026-11-10" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">10</span></button><button data-date="2026-11-11" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">11</span></button><button data-date="2026-11-12" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">12</span></button><button data-date="2026-11-13" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">13</span></button><button data-date="2026-11-14" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">14</span></button><button data-date="2026-11-15" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">15</span></button><button data-date="2026-11-16" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">16</span></button><button data-date="2026-11-17" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">17</span></button><button data-date="2026-11-18" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">18</span></button><button data-date="2026-11-19" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">19</span></button><button data-date="2026-11-20" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">20</span></button><button data-date="2026-11-21" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">21</span></button><button data-date="2026-11-22" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">22</span></button><button data-date="2026-11-23" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">23</span></button><button data-date="2026-11-24" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">24</span></button><button data-date="2026-11-25" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">25</span></button><button data-date="2026-11-26" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">26</span></button><button data-date="2026-11-27" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">27</span></button><button data-date="2026-11-28" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">28</span></button><button data-date="2026-11-29" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">29</span></button><button data-date="2026-11-30" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">30</span></button></div></div><div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-col gap-2"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-slate-800">2026年 12月</h3><div class="flex items-center gap-1"><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100">清零</button><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-rose-500 hover:bg-rose-50">删除</button></div></div><div class="grid grid-cols-7 gap-1"><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">日</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">一</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">二</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">三</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">四</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">五</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">六</div><div></div><div></div><button data-date="2026-12-01" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">1</span></button><button data-date="2026-12-02" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">2</span></button><button data-date="2026-12-03" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">3</span></button><button data-date="2026-12-04" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">4</span></button><button data-date="2026-12-05" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">5</span></button><button data-date="2026-12-06" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">6</span></button><button data-date="2026-12-07" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">7</span></button><button data-date="2026-12-08" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">8</span></button><button data-date="2026-12-09" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">9</span></button><button data-date="2026-12-10" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">10</span></button><button data-date="2026-12-11" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">11</span></button><button data-date="2026-12-12" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">12</span></button><button data-date="2026-12-13" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">13</span></button><button data-date="2026-12-14" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">14</span></button><button data-date="2026-12-15" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">15</span></button><button data-date="2026-12-16" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">16</span></button><button data-date="2026-12-17" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">17</span></button><button data-date="2026-12-18" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">18</span></button><button data-date="2026-12-19" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">19</span></button><button data-date="2026-12-20" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">20</span></button><button data-date="2026-12-21" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">21</span></button><button data-date="2026-12-22" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">22</span></button><button data-date="2026-12-23" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">23</span></button><button data-date="2026-12-24" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">24</span></button><button data-date="2026-12-25" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">25</span></button><button data-date="2026-12-26" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">26</span></button><button data-date="2026-12-27" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">27</span></button><button data-date="2026-12-28" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">28</span></button><button data-date="2026-12-29" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">29</span></button><button data-date="2026-12-30" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">30</span></button><button data-date="2026-12-31" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">31</span></button></div></div><div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm flex flex-col gap-2"><div class="flex items-center justify-between"><h3 class="text-sm font-bold text-slate-800">2027年 1月</h3><div class="flex items-center gap-1"><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-slate-100">清零</button><button class="rounded-lg px-2 py-0.5 text-[11px] font-medium text-rose-500 hover:bg-rose-50">删除</button></div></div><div class="grid grid-cols-7 gap-1"><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">日</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">一</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">二</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">三</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">四</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">五</div><div class="text-center text-[10px] font-semibold text-slate-400 py-0.5">六</div><div></div><div></div><div></div><div></div><div></div><button data-date="2027-01-01" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">1</span></button><button data-date="2027-01-02" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">2</span></button><button data-date="2027-01-03" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">3</span></button><button data-date="2027-01-04" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">4</span></button><button data-date="2027-01-05" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">5</span></button><button data-date="2027-01-06" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">6</span></button><button data-date="2027-01-07" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">7</span></button><button data-date="2027-01-08" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">8</span></button><button data-date="2027-01-09" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">9</span></button><button data-date="2027-01-10" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">10</span></button><button data-date="2027-01-11" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">11</span></button><button data-date="2027-01-12" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">12</span></button><button data-date="2027-01-13" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">13</span></button><button data-date="2027-01-14" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">14</span></button><button data-date="2027-01-15" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">15</span></button><button data-date="2027-01-16" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">16</span></button><button data-date="2027-01-17" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">17</span></button><button data-date="2027-01-18" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">18</span></button><button data-date="2027-01-19" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">19</span></button><button data-date="2027-01-20" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">20</span></button><button data-date="2027-01-21" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">21</span></button><button data-date="2027-01-22" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">22</span></button><button data-date="2027-01-23" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">23</span></button><button data-date="2027-01-24" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">24</span></button><button data-date="2027-01-25" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">25</span></button><button data-date="2027-01-26" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">26</span></button><button data-date="2027-01-27" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">27</span></button><button data-date="2027-01-28" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">28</span></button><button data-date="2027-01-29" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">29</span></button><button data-date="2027-01-30" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">30</span></button><button data-date="2027-01-31" class="day-cell h-11 rounded-lg border flex flex-col items-center justify-center leading-tight bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100"><span class="text-xs font-medium">31</span></button></div></div></section>
+    <section id="calendarContainer" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></section>
   </main>
 
   <!-- 新增产品弹窗 -->
   <div id="addProductModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
     <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm p-5 space-y-4">
       <h3 class="text-base font-bold text-slate-900">新增产品 / ASIN</h3>
-      <input id="newProductInput" type="text" placeholder="例如：B08XXXX-主推款" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+      <input id="newProductInput" type="text" placeholder="例如：B08XXXX-主推款" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
       <div class="flex justify-end gap-2">
         <button onclick="closeAddProductModal()" class="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100">取消</button>
         <button onclick="confirmAddProduct()" class="rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 text-xs font-semibold">确认新增</button>
@@ -723,7 +121,7 @@
   </div>
 
   <!-- GitHub Pages 发布助手弹窗 -->
-  <div id="ghModal" class="fixed inset-0 z-50 items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4 flex">
+  <div id="ghModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
     <div class="bg-white rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-bold text-slate-900">GitHub Pages 发布助手</h3>
@@ -1392,62 +790,5 @@
       initCloudSync();
     });
   </script>
-
-
-      <script>
-        (function() {
-          // The root element's background fills the whole page. As in CSS,
-          // the body's background is used when the root element has none.
-          function getPageBackgroundColor() {
-            var docStyle = window.getComputedStyle(document.documentElement);
-            var color = docStyle.backgroundColor;
-            if ((color === 'rgba(0, 0, 0, 0)' || color === 'transparent') &&
-                docStyle.backgroundImage === 'none' && document.body) {
-              color = window.getComputedStyle(document.body).backgroundColor;
-            }
-            return color || '';
-          }
-
-          var lastReportedColor = '';
-          function reportBackgroundColor() {
-            try {
-              var color = getPageBackgroundColor();
-              if (color === lastReportedColor) return;
-              lastReportedColor = color;
-              window.parent.postMessage({
-                type: 'ATARI_CODE_EMBED_BACKGROUND_COLOR',
-                backgroundColor: color
-              }, '*');
-            } catch (e) {}
-          }
-
-          // The page background usually changes through an attribute on html
-          // or body (for example a theme class), a style sheet in head, or the
-          // system color scheme.
-          if (typeof MutationObserver !== 'undefined') {
-            var observer = new MutationObserver(reportBackgroundColor);
-            observer.observe(document.documentElement, {attributes: true});
-            if (document.body) {
-              observer.observe(document.body, {attributes: true});
-            }
-            if (document.head) {
-              observer.observe(document.head, {
-                attributes: true,
-                childList: true,
-                subtree: true,
-                characterData: true
-              });
-            }
-          }
-          var colorSchemeQuery =
-              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
-          if (colorSchemeQuery && colorSchemeQuery.addEventListener) {
-            colorSchemeQuery.addEventListener('change', reportBackgroundColor);
-          }
-          window.addEventListener('load', reportBackgroundColor);
-          window.addEventListener('transitionend', reportBackgroundColor);
-          window.addEventListener('animationend', reportBackgroundColor);
-          reportBackgroundColor();
-        })();
-      </script>
-    </body></html>
+</body>
+</html>
